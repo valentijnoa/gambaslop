@@ -42,7 +42,9 @@ const WHEEL = 'TATRTATATRTATRTA';
 const COLORS = { T: '#2a9d8f', A: '#e9a23b', R: '#c9546b' };
 const S = ['🏮', '🌙', '🍀', '⭐', '💎'];
 let token = '', busy = false, bet = 50;
-const post = (url, data) => fetch(url, { method: 'POST', body: JSON.stringify({ token, ...data }) })
+// Server address for GitHub Pages, without a slash at the end. Leave the address below as your Render URL.
+const SERVER = location.hostname.endsWith('github.io') ? 'https://CHANGE-ME.onrender.com' : '';
+const post = (url, data) => fetch(SERVER + url, { method: 'POST', body: JSON.stringify({ token, ...data }) })
   .then(r => r.json()).catch(() => ({ error: 'Cannot reach the server.' }));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function refresh() {

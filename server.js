@@ -155,7 +155,7 @@ function api(url, body) {
 }
 
 http.createServer((req, res) => {
-  const send = (code, type, data) => { res.writeHead(code, { 'Content-Type': type }); res.end(data); };
+  const send = (code, type, data) => { res.writeHead(code, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' }); res.end(data); };
   if (req.method === 'GET' && req.url === '/') {
     return send(200, 'text/html; charset=utf-8', fs.readFileSync(path.join(__dirname, 'public/index.html')));
   }
