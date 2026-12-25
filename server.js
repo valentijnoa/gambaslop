@@ -162,7 +162,7 @@ function api(url, body) {
   const p = players.get(body.token);
   if (!p) return { error: 'Please join again.', rejoin: true };
   if (url === '/api/state') {
-    p.x = num(body.x, 59); p.z = num(body.z, 49); p.r = num(body.r, 7); p.seen = Date.now();
+    p.x = num(body.x, 59); p.z = num(body.z, 145); p.r = num(body.r, 7); p.seen = Date.now();
     return { chips: p.chips, me: p.name, board: board(), pot, up: ups(p),
       events: events.filter(e => e.seq > body.since), seq, hands: hands(), wheel: wheelState() };
   }
