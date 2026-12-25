@@ -8,6 +8,43 @@ const WHEEL = 'TATRTATATRTATRTA'.split(''); // T = teal, A = amber, R = rose
 const PAYS = { T: 2, A: 3, R: 5 };
 const players = new Map(); // token -> player (kept in memory only)
 let failedJoins = 0, pot = 500;
+let seq = 0, roundId = 0, round = null, lastSpin = null;
+const events = [], seats = new Map(); // what everyone else gets to see
+const live = p => Date.now() - (p.seen || 0) < 5000;
+const seatOk = n => Number.isInteger(n) && n >= 0 && n < 200;
+function publish(e) { events.push({ seq: ++seq, ...e }); if (events.length > 60) events.shift(); }
+function wheelBet(p, { color, bet, seat }) {
+  if (!Object.hasOwn(PAYS, color) || !seatOk(seat)) return { error: 'Pick a colour.' };
+  if (!Number.isInteger(bet) || bet < MIN || bet > MAX) return { error: `Bet ${MIN} to ${MAX} chips.` };
+  if (bet > p.chips) return { error: 'Not enough chips.' };
+  if (lastSpin && Date.now() - lastSpin.at < 4000) return { error: 'Wheel is still spinning.' };
+  if (round && round.bets.some(b => b.p === p)) return { error: 'You already bet this round.' };
+  if (!round) {
+    round = { bets: [], endsAt: Date.now() + 8000 };
+    setTimeout(() => {
+      const index = crypto.randomInt(WHEEL.length);
+      const bets = round.bets.map(b => {
+        const win = WHEEL[index] === b.color ? b.bet * PAYS[b.color] : 0;
+        b.p.chips += win; b.p.waiting = false;
+        return { name: b.p.name, seat: b.seat, color: b.color, bet: b.bet, win };
+      });
+      lastSpin = { id: ++roundId, index, bets, at: Date.now() };
+      round = null;
+    }, 8000);
+  }
+  p.chips -= bet; p.waiting = true;
+  round.bets.push({ p, color, bet, seat });
+  return { chips: p.chips };
+}
+const wheelState = () => ({
+  left: round ? Math.max(0, Math.ceil((round.endsAt - Date.now()) / 1000)) : 0,
+  bets: round ? round.bets.map(b => ({ name: b.p.name, color: b.color, bet: b.bet, seat: b.seat })) : [],
+  result: lastSpin
+});
+function hands() {
+  for (const [seat, h] of seats) if (!live(h.p) || (h.view.done && Date.now() - h.at > 20000)) seats.delete(seat);
+  return [...seats].map(([seat, h]) => ({ seat, name: h.p.name, player: h.view.player, dealer: h.view.dealer, done: h.view.done, note: h.view.note, total: h.view.total }));
+}
 setInterval(() => { failedJoins = 0; }, 60000);
 
 const num = (v, max) => Number.isFinite(v) ? Math.max(-max, Math.min(max, v)) : 0;
@@ -27,13 +64,6 @@ function play(p, body) {
     const win = Math.floor(bet * PLINKO[slot]);
     p.chips += win - bet;
     return { steps, win, chips: p.chips };
-  }
-  if (body.game === 'wheel' && Object.hasOwn(PAYS, body.color)) {
-    p.last = Date.now();
-    const index = crypto.randomInt(WHEEL.length);
-    const win = WHEEL[index] === body.color ? bet * PAYS[body.color] : 0;
-    p.chips += win - bet;
-    return { index, win, chips: p.chips };
   }
   if (body.game === 'slots' && ['comet', 'kraken', 'prism'].includes(body.kind)) {
     p.last = Date.now();
@@ -127,16 +157,29 @@ function api(url, body) {
     if (players.size >= 20) return { error: 'Room is full.' };
     const token = crypto.randomUUID();
     players.set(token, { name, chips: START, last: 0 });
-    return { token };
+    return { token, seq };
   }
   const p = players.get(body.token);
   if (!p) return { error: 'Please join again.', rejoin: true };
   if (url === '/api/state') {
     p.x = num(body.x, 59); p.z = num(body.z, 49); p.r = num(body.r, 7); p.seen = Date.now();
-    return { chips: p.chips, me: p.name, board: board(), pot, up: ups(p) };
+    return { chips: p.chips, me: p.name, board: board(), pot, up: ups(p),
+      events: events.filter(e => e.seq > body.since), seq, hands: hands(), wheel: wheelState() };
   }
-  if (url === '/api/play') return play(p, body);
-  if (url === '/api/blackjack') return blackjack(p, body);
+  if (url === '/api/play') {
+    const r = play(p, body);
+    if (!r.error && seatOk(body.seat)) publish({ ...r, chips: undefined, name: p.name, seat: body.seat, game: body.game, bet: body.bet });
+    return r;
+  }
+  if (url === '/api/wheel') return wheelBet(p, body);
+  if (url === '/api/blackjack') {
+    const r = blackjack(p, body);
+    if (!r.error && seatOk(body.seat)) {
+      for (const [seat, h] of seats) if (h.p === p) seats.delete(seat);
+      seats.set(body.seat, { p, view: r, at: Date.now() });
+    }
+    return r;
+  }
   if (url === '/api/upgrade') {
     const u = ups(p), k = body.which;
     if (!Object.hasOwn(u, k)) return { error: 'Unknown upgrade.' };
@@ -147,7 +190,7 @@ function api(url, body) {
     return { up: u, chips: p.chips };
   }
   if (url === '/api/refill') {
-    if (p.chips >= MIN || p.hand) return { error: 'Refill is available below 10 chips.' };
+    if (p.chips >= MIN || p.hand || p.waiting) return { error: 'Refill is available below 10 chips.' };
     p.chips = START;
     return { chips: p.chips };
   }

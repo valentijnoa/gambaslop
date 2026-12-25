@@ -49,13 +49,14 @@ const post = (url, data) => fetch(SERVER + url, { method: 'POST', body: JSON.str
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function refresh() {
   if (!token) return;
-  const s = await post('/api/state', { x: me.position.x, z: me.position.z, r: me.rotation.y });
+  const s = await post('/api/state', { x: me.position.x, z: me.position.z, r: me.rotation.y, since });
   if (s.rejoin) { token = ''; document.body.classList.remove('playing'); $('game').hidden = true; $('join').hidden = false; }
   if (s.error) return void ($('msg').textContent = s.error);
   syncOthers(s);
+  syncWorld(s);
   if (s.up) { upgrades = s.up; showUpgrades(); }
   potSigns.forEach(x => x.set('JACKPOT ' + s.pot));
-  if (busy) return; // do not reveal the result mid-animation
+  if (busy || wheelHold) return; // do not reveal the result mid-animation
   $('chips').textContent = s.chips;
   $('refill').hidden = s.chips >= 10;
   scores.set(['LEADERBOARD', ...Array.from({ length: 6 }, (_, i) => s.board[i] ? s.board[i].name + '  ' + s.board[i].chips : '')].join('\n'));
@@ -63,7 +64,7 @@ async function refresh() {
 $('enter').onclick = async () => {
   const r = await post('/api/join', { name: $('name').value, room: $('room').value.trim() });
   if (r.error) return void ($('msg').textContent = r.error);
-  token = r.token; $('join').hidden = true; $('game').hidden = false; $('msg').textContent = '';
+  token = r.token; since = r.seq; $('join').hidden = true; $('game').hidden = false; $('msg').textContent = '';
   document.body.classList.add('playing'); document.activeElement.blur(); refresh();
 };
 $('refill').onclick = async () => { const r = await post('/api/refill'); $('msg').textContent = r.error || ''; refresh(); };
@@ -160,7 +161,7 @@ function palm(x, z) {
     const leaf = ball3(0.5, i % 2 ? '#2e7d4a' : '#3f9960', 0.85, 0.15 - (i % 3) * 0.2, 0, stem); leaf.scale.set(2, 0.12, 0.5); leaf.rotation.z = -0.35;
   }
 }
-for (const x of [-56, -38, -7, 7, 38, 56]) for (const z of [-38, -11, 17, 45]) palm(x, z);
+for (const x of [-56, -38, -7, 7, 38, 56]) for (const z of [-11, 17, 45]) palm(x, z);
 for (const x of [-40, -24, 24, 40]) {
   for (const s of [-1, 1]) {
     box(6, 0.9, 2, '#14566b', x, 0.6, 38 + s * 2.4); box(6, 1.6, 0.6, '#14566b', x, 1.3, 38 + s * 3.2);
@@ -252,19 +253,28 @@ function slot(x, z, [name, color, text, kind, info]) {
 let n = 0;
 for (const z of [-22, -8, 6, 20]) for (const x of [-31, -23, -15, 15, 23, 31]) slot(x, z, THEMES[n++ % 3]);
 
-const plinko = station('plinko', -8, -37, 3);
-box(5, 6, 0.5, '#171c33', 0, 3, 0, plinko.g);
-for (let r = 0; r < 8; r++) for (let i = 0; i <= r; i++) box(0.16, 0.16, 0.3, '#ffe9bd', (i - r / 2) * 0.55, 5.4 - r * 0.45, 0.35, plinko.g);
-[10, 4, 1.5, 0.7, 0.4, 0.7, 1.5, 4, 10].forEach((m, i) => sign(0.52, 0.4, (i - 4) * 0.55, 2.1, 0.55, m + 'x', plinko.g));
-button(plinko, 'DROP', 1.6, 0.8, 1.55, 0.95, plinko.g, () => play('plinko'));
-plinko.sign.position.set(0, 6.4, 0.4);
-const ball = box(0.3, 0.3, 0.3, '#ff9f43', 0, 6, 0.55, plinko.g); ball.visible = false;
+function machine(x) { const g = new THREE.Group(); g.position.set(x, 0, -37); scene.add(g); return g; }
+function seatsFor(game, x, m) {
+  return [-6, -3, 0, 3, 6].map((dx, n) => {
+    const st = station(game, x + dx, -37, 4); st.n = n; st.machine = m; st.viewX = x + dx / 2;
+    st.sign.position.set(0, 2.25, 0.98); st.sign.scale.set(0.9, 1, 1);
+    box(2.8, 1, 0.5, '#4a2414', 0, 1.3, 0.65, st.g);
+    return st;
+  });
+}
+const plinkoBoard = machine(-12);
+box(5, 6, 0.5, '#171c33', 0, 3.2, -0.6, plinkoBoard);
+for (let r = 0; r < 8; r++) for (let i = 0; i <= r; i++) box(0.16, 0.16, 0.3, '#ffe9bd', (i - r / 2) * 0.55, 5.6 - r * 0.45, -0.3, plinkoBoard);
+[10, 4, 1.5, 0.7, 0.4, 0.7, 1.5, 4, 10].forEach((m, i) => sign(0.52, 0.4, (i - 4) * 0.55, 2.3, -0.1, m + 'x', plinkoBoard));
+for (const st of seatsFor('plinko', -12, plinkoBoard)) button(st, 'DROP', 1.3, 0.62, 1.5, 0.98, st.g, () => play('plinko'));
 
-const wheel = station('wheel', 8, -37, 3);
-const disc = new THREE.Group(); disc.position.set(0, 3.9, 0.2); wheel.g.add(disc);
+const wheelStand = machine(12);
+const disc = new THREE.Group(); disc.position.set(0, 4.6, -0.6); wheelStand.add(disc);
 [...WHEEL].forEach((k, i) => disc.add(new THREE.Mesh(new THREE.CircleGeometry(2.2, 4, i * Math.PI / 8, Math.PI / 8), new THREE.MeshBasicMaterial({ color: COLORS[k] }))));
-box(0.3, 0.6, 0.2, '#fff', 0, 6.2, 0.4, wheel.g); wheel.sign.position.set(0, 6.9, 0.4);
-[['T', 'TEAL 2x'], ['A', 'AMBER 3x'], ['R', 'ROSE 5x']].forEach(([k, label], i) => button(wheel, label, 1.2, -1.3 + i * 1.3, 0.95, 0.95, wheel.g, () => play('wheel', k)));
+box(0.3, 0.6, 0.2, '#fff', 0, 6.9, -0.4, wheelStand);
+const wheelBoard = sign(7, 1.3, 0, 8, -0.4, 'Place your bets', wheelStand);
+for (const st of seatsFor('wheel', 12, wheelStand))
+  [['T', '2x'], ['A', '3x'], ['R', '5x']].forEach(([k, label], i) => button(st, label, 0.8, -0.9 + i * 0.9, 0.9, 0.98, st.g, () => play('wheel', k)));
 
 function changeBet(d) { if (!busy) { sfx.click(); bet = Math.max(10, Math.min(500, bet + d)); stations.forEach(s => s.game !== 'shop' && s.sign.set('Bet ' + bet)); } }
 const bits = [];
@@ -297,29 +307,82 @@ muteButton.onclick = () => { muted = !muted; muteButton.textContent = 'Sound: ' 
 $('game').querySelector('p').append(' ', muteButton);
 $('enter').addEventListener('click', () => { audio = audio || new AudioContext(); audio.resume(); });
 let wheelAnim = null, ballAnim = null, sitting = null, jump = 0, speed = 0;
+const balls = [], SEAT_COLORS = ['#ff9f43', '#4fe3ff', '#7dff7a', '#ff6fd8', '#fff36b'];
+let since = 0, wheelId = null, wheelHold = false;
+async function animate(st, r, who) {
+  const text = r.note || (r.win ? 'got ' + r.win + ' back!' : 'no win');
+  st.running = true; st.sign.set(who ? who + ' is playing' : 'Good luck!');
+  if (r.steps) {
+    const m = mesh(new THREE.SphereGeometry(0.17, 16, 12), new THREE.MeshBasicMaterial({ color: SEAT_COLORS[st.n] }), 0, 6, 0.55, st.machine);
+    balls.push({ m, steps: r.steps, start: performance.now() }); await wait(1600);
+  } else {
+    const spinTime = 1500 - (who ? 0 : 350 * upgrades.turbo); st.spinUntil = performance.now() + spinTime; await wait(spinTime + 50);
+    st.reels.forEach((reel, i) => reel.material[4] = st.faces[r.reels[i]]);
+    if (r.wheel != null) { st.wheelTo = Math.PI * 8 + Math.PI / 2 - (r.wheel + 0.5) * Math.PI / 4; st.wheelStart = performance.now(); await wait(2100); }
+    if (st.screen) st.screen.set('HERO ' + r.hero + '\nKRAKEN ' + r.monster);
+  }
+  st.sign.set((who ? who + ': ' : '') + text + (st.screen ? '\nHero ' + r.hero + '  Kraken ' + r.monster : ''));
+  st.running = false;
+}
 async function play(game, color) {
   const st = sitting;
   if (busy || !st || st.game !== game) return;
   busy = true;
-  const stake = bet, r = await post('/api/play', { game, color, bet: stake, kind: st.kind });
-  if (r.error) st.sign.set(r.error);
-  else {
-    st.sign.set('Good luck!');
-    sfx[game === 'slots' ? 'spin' : game === 'wheel' ? 'wheel' : 'drop']();
-    if (game === 'plinko') { ballAnim = { start: performance.now(), steps: r.steps }; await wait(1600); }
-    else if (game === 'wheel') {
-      wheelAnim = { start: performance.now(), from: disc.rotation.z % (Math.PI * 2), to: Math.PI * 8 + Math.PI / 2 - (r.index + 0.5) * Math.PI / 8 };
-      await wait(2100);
-    } else {
-      const spinTime = 1500 - 350 * upgrades.turbo; st.spinUntil = performance.now() + spinTime; await wait(spinTime + 50);
-      st.reels.forEach((reel, i) => reel.material[4] = st.faces[r.reels[i]]);
-      if (r.wheel != null) { st.wheelTo = Math.PI * 8 + Math.PI / 2 - (r.wheel + 0.5) * Math.PI / 4; st.wheelStart = performance.now(); sfx.wheel(); await wait(2100); }
-      if (st.screen) st.screen.set('HERO ' + r.hero + '\nKRAKEN ' + r.monster);
+  const seat = stations.indexOf(st);
+  if (game === 'wheel') {
+    const r = await post('/api/wheel', { color, bet, seat });
+    if (r.error) st.sign.set(r.error); else { sfx.click(); $('chips').textContent = r.chips; }
+  } else {
+    const stake = bet, r = await post('/api/play', { game, bet: stake, kind: st.kind, seat });
+    if (r.error) st.sign.set(r.error);
+    else {
+      sfx[game === 'slots' ? 'spin' : 'drop']();
+      await animate(st, r);
+      if (r.win > stake) { confetti(); sfx.win(); } else if (!r.win) sfx.lose();
     }
-    st.sign.set((r.note || (r.win ? 'You got ' + r.win + ' back!' : 'No win this time')) + (st.screen ? '\nHero ' + r.hero + '  Kraken ' + r.monster : ''));
-    if (r.win > stake) { confetti(); sfx.win(); } else if (!r.win) sfx.lose(); else sfx.click();
   }
   busy = false; refresh();
+}
+function syncWorld(s) {
+  if (s.events) for (const e of s.events) {
+    const st = stations[e.seat];
+    if (st && e.name !== s.me && st.game === e.game) animate(st, e, e.name);
+  }
+  since = s.seq ?? since;
+  // blackjack: show every player's cards
+  const seen = new Set();
+  for (const hand of s.hands || []) {
+    const st = stations[hand.seat];
+    if (!st || st.game !== 'blackjack' || hand.name === s.me) continue;
+    seen.add(st);
+    const key = JSON.stringify(hand);
+    if (st.handKey === key) continue;
+    st.handKey = key; st.table.dealTime = performance.now();
+    showCards(st, hand.player, hand.dealer);
+    st.sign.set(hand.name + ': ' + (hand.done ? hand.note : hand.total));
+  }
+  for (const st of stations) if (st.handKey && !seen.has(st)) {
+    st.handKey = null;
+    if (st !== sitting) { showCards(st, [], []); st.sign.set('Bet ' + bet); }
+  }
+  // shared wheel round
+  const w = s.wheel; if (!w) return;
+  const names = { T: 'TEAL', A: 'AMBER', R: 'ROSE' };
+  const label = w.left ? 'Spin in ' + w.left + 's\n' + w.bets.map(b => b.name + ' ' + names[b.color] + ' ' + b.bet).join(', ') : 'Place your bets';
+  if (!wheelHold && label !== wheelBoard.text && (w.left || !wheelBoard.result)) { wheelBoard.text = label; wheelBoard.set(label); }
+  const res = w.result, id = res ? res.id : 0;
+  if (wheelId === null) wheelId = id;
+  else if (res && id !== wheelId) {
+    wheelId = id; wheelHold = true; wheelBoard.set('Spinning...'); sfx.wheel();
+    wheelAnim = { start: performance.now(), from: disc.rotation.z % (Math.PI * 2), to: Math.PI * 8 + Math.PI / 2 - (res.index + 0.5) * Math.PI / 8 };
+    setTimeout(() => {
+      const mine = res.bets.find(b => b.name === s.me);
+      wheelBoard.result = true; wheelBoard.text = '';
+      wheelBoard.set(names[WHEEL[res.index]] + ' wins!\n' + (res.bets.filter(b => b.win).map(b => b.name + ' +' + b.win).join(', ') || 'No winners'));
+      if (mine) { if (mine.win) { confetti(); sfx.win(); } else sfx.lose(); }
+      wheelHold = false; setTimeout(() => wheelBoard.result = false, 5000);
+    }, 2200);
+  }
 }
 
 function avatar(shirt, name) {
@@ -390,7 +453,7 @@ const nearSeat = () => stations.find(s => me.position.distanceTo(s.seat) < 2 && 
 function sit() {
   const st = nearSeat(); if (!st) return;
   sitting = st; jump = speed = 0; me.position.set(st.seat.x, 0.2, st.seat.z); me.rotation.y = Math.PI;
-  yaw = 0; pitch = { slots: 0.22, blackjack: 0.55, shop: 0.1 }[st.game] ?? 0.08; dist = { slots: 5.2, blackjack: 6, shop: 7 }[st.game] ?? 7.8; sfx.sit();
+  yaw = 0; pitch = { slots: 0.22, blackjack: 0.55, shop: 0.1 }[st.game] ?? 0.08; dist = { slots: 5.2, blackjack: 6, shop: 7 }[st.game] ?? 10; sfx.sit();
 }
 function stand() { if (sitting && !busy && !handOpen) { me.position.set(sitting.x + 1.8, 0, sitting.seat.z + 0.5); sitting = null; dist = 11; pitch = 0.4; } }
 const keys = {};
@@ -457,7 +520,7 @@ async function blackjack(action) {
   const st = sitting;
   if (busy || !st || st.game !== 'blackjack') return;
   busy = true;
-  const r = await post('/api/blackjack', { action, bet });
+  const r = await post('/api/blackjack', { action, bet, seat: stations.indexOf(st) });
   if (r.error) st.sign.set(r.error);
   else {
     handOpen = !r.done; st.table.dealTime = performance.now(); sfx.click();
@@ -531,21 +594,20 @@ renderer.setAnimationLoop(t => {
     if (s.gem) s.gem.rotation.y = t / 900;
   }
   if (wheelAnim) { const k = Math.max(0, Math.min(1, (t - wheelAnim.start) / 2000)); disc.rotation.z = wheelAnim.from + (wheelAnim.to - wheelAnim.from) * (1 - (1 - k) ** 3); }
-  if (ballAnim) {
-    const p = Math.max(0, (t - ballAnim.start) / 180), i = Math.floor(p); ball.visible = i < 8;
-    if (ball.visible) {
-      const x = ballAnim.steps.slice(0, i).reduce((a, b) => a + b, 0) - i / 2 + (ballAnim.steps[i] - 0.5) * (p - i);
-      ball.position.set(x * 0.55, 5.7 - p * 0.45, 0.6);
-    }
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const b = balls[i], p = Math.max(0, (t - b.start) / 180), k = Math.min(7, Math.floor(p));
+    const x = b.steps.slice(0, k).reduce((a, c) => a + c, 0) - k / 2 + (b.steps[k] - 0.5) * Math.min(1, p - k);
+    b.m.position.set(x * 0.55, 5.9 - Math.min(p, 8) * 0.45, 0);
+    if (p > 11) { b.m.parent.remove(b.m); balls.splice(i, 1); }
   }
   for (let i = bits.length - 1; i >= 0; i--) {
     const m = bits[i]; m.life -= dt; m.vel.y -= 12 * dt; m.position.addScaledVector(m.vel, dt); m.rotation.x += dt * 8;
     if (m.life < 0) { scene.remove(m); bits.splice(i, 1); }
   }
-  target.lerp(sitting ? new THREE.Vector3(sitting.x, { slots: 2.7, blackjack: 1.7, shop: 3 }[sitting.game] ?? 3.8, sitting.z + (sitting.game === 'blackjack' ? 0.6 : 0.9)) : new THREE.Vector3(me.position.x, 2 + jump, me.position.z), 0.2);
+  target.lerp(sitting ? new THREE.Vector3(sitting.viewX ?? sitting.x, { slots: 2.7, blackjack: 1.7, shop: 3 }[sitting.game] ?? 3.8, sitting.z + (sitting.game === 'blackjack' ? 0.6 : 0.9)) : new THREE.Vector3(me.position.x, 2 + jump, me.position.z), 0.2);
   camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * dist, target.y + Math.sin(pitch) * dist, target.z + Math.cos(yaw) * Math.cos(pitch) * dist);
   camera.lookAt(target);
-  me.visible = !(sitting && dist < 9);
+  me.visible = !(sitting && dist < 11);
   time.value = t / 1000;
   if (moving && !jump && t > nextStep) { sfx.step(); nextStep = t + 300; }
   tables.forEach(tb => tb.npc.arms[1].rotation.x = t - tb.dealTime < 600 ? -1.3 * Math.sin((t - tb.dealTime) / 600 * Math.PI) : -0.3);
